@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>The Blues — גיבוי לקריאה בלבד</title>
+<style>body{font-family:Arial,sans-serif;max-width:680px;margin:auto;padding:24px;background:#0d1b2a;color:#fff;line-height:1.65}button{font:inherit;padding:14px;border:0;border-radius:8px;background:#8be2ba;color:#062b23;cursor:pointer}button:disabled{opacity:.5}section{padding:16px;background:#152c43;border-radius:12px;margin:16px 0}code{overflow-wrap:anywhere}#status{white-space:pre-wrap}small{color:#c2d4e5}</style>
+</head>
+<body>
+<h1>The Blues — גיבוי נתונים</h1>
+<p>העמוד קורא בלבד את האחסון המקומי. אין בו ייבוא, מחיקה או שינוי נתונים, ותוכן הגיבוי אינו נשלח ברשת.</p>
+<section>מקור העמוד: <code id="origin"></code><br><small>כלי גיבוי TB-BACKUP-1 · פורמט 1</small></section>
+<p>יש לפתוח באותו דפדפן ופרופיל שבהם נשמרה ההיסטוריה. הגיבוי כולל את כל מפתחות האחסון במקור הזה, גם של יישומים אחרים. הקובץ עשוי להכיל מידע אישי — שמור אותו במקום פרטי.</p>
+<button id="export" type="button">סריקה חדשה והורדת גיבוי JSON</button>
+<section id="status" role="status" aria-live="polite">עדיין לא בוצעה סריקה. יש לסיים אימון פעיל ולהימנע משינויים בזמן הגיבוי.</section>
+<p>לאחר ההורדה יש לוודא שקובץ JSON מופיע ב״הקבצים שלי״ / Downloads ולשמור עותק נוסף. התחלת ההורדה אינה אישור שהקובץ נשמר בטלפון.</p>
+<script>
+'use strict';
+(() => {
+  const status = document.getElementById('status');
+  const button = document.getElementById('export');
+  document.getElementById('origin').textContent = location.origin;
+  let storageChanged = false;
+  addEventListener('storage', () => { storageChanged = true; });
+  function snapshot() {
+    const store = window.localStorage;
+    const count = store.length;
+    const rows = [];
+    const seen = new Set();
+    for (let i = 0; i < count; i++) {
+      const key = store.key(i);
+      if (key === null || seen.has(key)) throw new Error('האחסון השתנה בזמן הסריקה. נסה שוב ללא אימון או עריכה פעילים.');
+      seen.add(key);
+      const raw = store.getItem(key);
+      if (raw === null) throw new Error('האחסון השתנה בזמן הסריקה. נסה שוב.');
+      rows.push({key, raw});
+    }
+    if (store.length !== count) throw new Error('האחסון השתנה בזמן הסריקה. נסה שוב.');
+    rows.sort((a,b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    return rows;
+  }
+  async function sha256(text) {
+    const bytes = new TextEncoder().encode(text);
+    const result = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(result), b => b.toString(16).padStart(2,'0')).join('');
+  }
+  function summary(rows) {
+    const counts = [];
+    for (const [key,label] of [['wh','אימוני כוח'],['runs','ריצות'],['wo_hist','משכי אימון']]) {
+      const row = rows.find(r => r.key === key);
+      if (!row) { counts.push(label + ': מפתח חסר'); continue; }
+      try { const value = JSON.parse(row.raw); counts.push(label + ': ' + (Array.isArray(value) ? value.length : 'מבנה לא מזוהה')); }
+      catch { counts.push(label + ': ערך לא ניתן לפענוח; נשמר בגיבוי כפי שהוא'); }
+    }
+    return counts.join('\n');
+  }
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = 'סורק ומחשב טביעות אימות…';
+    try {
+      if (!isSecureContext || !crypto.subtle) throw new Error('יש לפתוח את העמוד בכתובת HTTPS.');
+      storageChanged = false;
+      const first = snapshot();
+      if (!first.length) throw new Error('האחסון ריק. לא נוצר גיבוי. ייתכן שזה דפדפן או פרופיל אחר.');
+      if (!first.some(r => r.key === 'wh' || r.key === 'runs')) throw new Error('לא נמצאו מפתחות היסטוריית The Blues (wh / runs). לא נוצר גיבוי; יש לבדוק את הדפדפן והמקור.');
+      const canonical = JSON.stringify(first);
+      const entries = await Promise.all(first.map(async row => ({...row, sha256: await sha256(JSON.stringify([row.key,row.raw]))})));
+      const payload = {
+        format: 'the_blues_readonly_backup', formatVersion: 1,
+        toolVersion: 'TB-BACKUP-1', exportedAt: new Date().toISOString(),
+        sourceOrigin: location.origin, sourcePath: location.pathname,
+        entryCount: entries.length, entries,
+        integrity: {algorithm:'SHA-256', encoding:'UTF-8', entryInput:'JSON.stringify([key,raw])', snapshotInput:'JSON.stringify(sorted entries containing only key and raw)', snapshotSha256: await sha256(canonical)}
+      };
+      const output = JSON.stringify(payload, null, 2);
+      const parsed = JSON.parse(output);
+      if (JSON.stringify(parsed.entries.map(({key,raw}) => ({key,raw}))) !== canonical) throw new Error('בדיקת שלמות הקובץ נכשלה.');
+      if (storageChanged || JSON.stringify(snapshot()) !== canonical) throw new Error('הנתונים השתנו בזמן הכנת הגיבוי. לא הורד קובץ; נסה שוב ללא אימון או עריכה פעילים.');
+      const blob = new Blob([output], {type:'application/json;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'The-Blues-backup-' + payload.exportedAt.replace(/[:.]/g,'-') + '.json';
+      document.body.appendChild(a);
+      try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+      status.textContent = 'הגיבוי הוכן ונשלח להורדה. יש לוודא שנשמר בטלפון.\nמקור: ' + location.origin + '\nמפתחות: ' + entries.length + '\n' + summary(first) + '\nSHA-256: ' + payload.integrity.snapshotSha256;
+    } catch (error) {
+      status.textContent = 'לא הושלם גיבוי: ' + (error instanceof DOMException ? 'הדפדפן לא אפשר קריאה או הכנת קובץ. בדוק הרשאות ומצב גלישה.' : error.message);
+    } finally { button.disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>
